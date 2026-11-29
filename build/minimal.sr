@@ -1,0 +1,50 @@
+import * from math;
+import * from gguf;
+import * from fileview;
+import * from rowproducts;
+import * from blockformats;
+import * from numberformats;
+import { FormatException, IOException } from exception;
+
+void main() {
+    string path = "D:/llengine test/Qwen3.6-35B-A3B-UD-IQ1_M.gguf";
+    GgufFile model = openModelFile(path);
+    printline("version " + model.formatVersion() + " entries " + model.entryCount() + " tensors " + model.tensorCount() + " data " + model.dataOffset());
+    printline("arch " + model.textValue("general.architecture", "?"));
+    printline("layers " + model.integerValue("qwen35moe.block_count", -1) + " eps " + model.realValue("qwen35moe.attention.layer_norm_rms_epsilon", 0.0) + " rope " + model.realValue("qwen35moe.rope.freq_base", 0.0));
+    TensorEntry norm = model.requireTensor("output_norm.weight");
+    printline("output_norm " + formatName(norm.format) + " " + norm.dimension(0) + " at " + norm.absoluteOffset + " bytes " + norm.byteLength);
+    prepareKernels();
+    int[] packed = new int[2048];
+    float64[] values = new float64[4096];
+    model.fileView().copyInto(norm.absoluteOffset, packed, 0, 64);
+    decodeRow(0, packed, 0, values, 0, 8);
+    printline("output_norm[0..3] " + values[0] + " " + values[1] + " " + values[2] + " " + values[3]);
+    string[] names = ["token_embd.weight", "blk.0.attn_qkv.weight", "blk.0.ffn_gate_exps.weight", "blk.0.ffn_down_shexp.weight", "blk.34.ffn_down_exps.weight", "blk.3.attn_q.weight"];
+    for (int n = 0; n < names.length; n++) {
+        TensorEntry tensor = model.requireTensor(names[n]);
+        int bytes = tensor.rowByteLength();
+        model.fileView().copyInto(tensor.absoluteOffset, packed, 0, bytes);
+        decodeRow(tensor.format, packed, 0, values, 0, tensor.rowElements());
+        float64 sum = 0.0;
+        float64 squares = 0.0;
+        float64 largest = 0.0;
+        for (int index = 0; index < tensor.rowElements(); index++) {
+            sum += values[index];
+            squares += values[index] * values[index];
+            if (values[index] > largest) { largest = values[index]; }
+            if (-values[index] > largest) { largest = -values[index]; }
+        }
+        float64[] ones = new float64[tensor.rowElements()];
+        for (int index = 0; index < ones.length; index++) { ones[index] = 1.0; }
+        float64 fused = dotRow(tensor.format, packed, 0, ones, 0, tensor.rowElements());
+        printline(names[n] + " sum " + sum);
+    }
+    try {
+        GgufFile bad = openModelFile("D:/llengine test/missing.gguf");
+        printline("BAD: opened a missing file");
+    } catch (Exception problem) {
+        printline("missing file refused: " + problem.message);
+    }
+    model.close();
+}

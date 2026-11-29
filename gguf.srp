@@ -1,0 +1,16 @@
+{
+    name: "gguf",
+    version: "0.1.0",
+    description: "GGUF model-file container: validated header, typed metadata, tensor index, and mapped tensor data",
+    author: "Silver",
+    copyright: "Copyright 2026",
+    type: "quicksilver",
+    entry: "src/gguf.sr",
+    sources: [
+        "src"
+    ],
+    imports: [
+        "deps/quantization.qs"
+    ],
+    output: "gguf.qs"
+}

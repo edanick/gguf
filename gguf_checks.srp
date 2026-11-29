@@ -1,0 +1,16 @@
+{
+    name: "gguf_checks",
+    version: "0.1.0",
+    description: "Checks for the GGUF model-file container",
+    author: "Silver",
+    copyright: "Copyright 2026",
+    entry: "tests/gguf_checks.sr",
+    sources: [
+        "tests/gguf_checks.sr"
+    ],
+    imports: [
+        "deps/quantization.qs",
+        "gguf.qs"
+    ],
+    output: "tests/output/gguf_checks.exe"
+}

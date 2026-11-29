@@ -1,0 +1,12 @@
+[gguf_checks.srp]
+you forgot a comma "," at line 2265, column 23
+you forgot to put a semicolon ";" in line 2265, column 30
+
+[stderr]
+warning: compiler registry unavailable or busy — running alone with local thread count
+[1/1] module E:\silver\silverc\std\math.sr 100%
+[2/2] module E:\silver\silverc\std\exception.sr 100%
+[3/3] module E:\silver\silverc\std\fileview.sr 100%
+[4/4] module tests\gguf_checks.sr 100%
+[5/5] module E:\silver\silverc\std\thread.sr 100%
+

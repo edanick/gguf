@@ -1,0 +1,13 @@
+{
+    name: "minimal",
+    version: "0.1.0",
+    entry: "minimal.sr",
+    sources: [
+        "minimal.sr"
+    ],
+    imports: [
+        "quantization.qs",
+        "gguf.qs"
+    ],
+    output: "minimal.exe"
+}

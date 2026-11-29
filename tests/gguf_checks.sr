@@ -1,0 +1,234 @@
+import * from math;
+import * from fs;
+import * from gguf;
+import * from fileview;
+import * from rowproducts;
+import * from blockformats;
+import * from numberformats;
+import { FormatException, IOException } from exception;
+
+// Checks the container reader and the row decoders against a real model
+// file. The expected values below were recorded from an independent decoder
+// (row 0 of each tensor: sum, root mean square, element 0 and element 100).
+// The check is skipped, not failed, when the model file is not present.
+
+int failures = 0;
+
+void expectNear(string label, float64 actual, float64 expected, float64 tolerance) {
+    float64 difference = actual - expected;
+    if (difference < 0.0) {
+        difference = -difference;
+    }
+    float64 scale = expected;
+    if (scale < 0.0) {
+        scale = -scale;
+    }
+    if (difference > tolerance + scale * 0.00001) {
+        printline("FAIL " + label + ": got " + actual + ", expected " + expected);
+        failures++;
+    }
+}
+
+void expectEqual(string label, int actual, int expected) {
+    if (actual != expected) {
+        printline("FAIL " + label + ": got " + actual + ", expected " + expected);
+        failures++;
+    }
+}
+
+void checkRow(GgufFile model, string name, int format, int offset, float64 sum, float64 rms, float64 first, float64 hundredth) {
+    TensorEntry tensor = model.requireTensor(name);
+    expectEqual(name + " format", tensor.format, format);
+    expectEqual(name + " offset", tensor.absoluteOffset, offset);
+    int bytes = tensor.rowByteLength();
+    int columns = tensor.rowElements();
+    int[] packed = new int[2048];
+    float64[] values = new float64[8192];
+    model.fileView().copyInto(tensor.absoluteOffset, packed, 0, bytes);
+    decodeRow(tensor.format, packed, 0, values, 0, columns);
+    float64 total = 0.0;
+    float64 squares = 0.0;
+    for (int index = 0; index < columns; index++) {
+        total += values[index];
+        squares += values[index] * values[index];
+    }
+    float64[] ones = new float64[columns];
+    for (int index = 0; index < columns; index++) {
+        ones[index] = 1.0;
+    }
+    float64 fused = dotRow(tensor.format, packed, 0, ones, 0, columns);
+    expectNear(name + " sum", total, sum, 0.000001);
+    expectNear(name + " fused sum", fused, sum, 0.000001);
+    expectNear(name + " rms", math.sqrt(squares / columns), rms, 0.0000001);
+    expectNear(name + " element 0", values[0], first, 0.0000001);
+    expectNear(name + " element 100", values[100], hundredth, 0.0000001);
+    printline("checked " + name + " (" + formatName(format) + ")");
+}
+
+
+// Little-endian bytes of `value` (`count` bytes) appended to `buffer`.
+void appendInteger(int[] buffer, int value, int count) {
+    for (int index = 0; index < count; index++) {
+        buffer.add((value >> (index * 8)) & 255);
+    }
+}
+
+void appendText(int[] buffer, string text) {
+    appendInteger(buffer, text.length, 8);
+    for (int index = 0; index < text.length; index++) {
+        buffer.add(int(text[index]) & 255);
+    }
+}
+
+void writeFixture(string filePath, int[] values) {
+    byte[] data = new byte[values.length];
+    for (int index = 0; index < values.length; index++) {
+        data[index] = values[index];
+    }
+    fs.write(filePath, data);
+}
+
+// The file must be refused with a FormatException naming the problem.
+void expectRefused(string label, string filePath) {
+    try {
+        GgufFile opened = openModelFile(filePath);
+        printline("FAIL " + label + ": a malformed file was accepted");
+        opened.close();
+        failures++;
+    } catch (Exception problem) {
+        printline("refused " + label + ": " + problem.message);
+    }
+}
+
+void checkMalformedFiles(GgufFile model) {
+    fs.folder.create("tests/output", true);
+    int[] badMagic = [];
+    appendInteger(badMagic, 1179993928, 4);
+    appendInteger(badMagic, 3, 4);
+    appendInteger(badMagic, 0, 8);
+    appendInteger(badMagic, 0, 8);
+    writeFixture("tests/output/bad_magic.gguf", badMagic);
+    expectRefused("bad magic", "tests/output/bad_magic.gguf");
+
+    int[] badVersion = [];
+    appendInteger(badVersion, 1179993927, 4);
+    appendInteger(badVersion, 99, 4);
+    appendInteger(badVersion, 0, 8);
+    appendInteger(badVersion, 0, 8);
+    writeFixture("tests/output/bad_version.gguf", badVersion);
+    expectRefused("bad version", "tests/output/bad_version.gguf");
+
+    int[] truncated = [];
+    appendInteger(truncated, 1179993927, 4);
+    appendInteger(truncated, 3, 4);
+    appendInteger(truncated, 1, 2);
+    writeFixture("tests/output/truncated_header.gguf", truncated);
+    expectRefused("truncated header", "tests/output/truncated_header.gguf");
+
+    int[] hugeCounts = [];
+    appendInteger(hugeCounts, 1179993927, 4);
+    appendInteger(hugeCounts, 3, 4);
+    appendInteger(hugeCounts, 4611686018427387903, 8);
+    appendInteger(hugeCounts, 4611686018427387903, 8);
+    writeFixture("tests/output/huge_counts.gguf", hugeCounts);
+    expectRefused("huge counts", "tests/output/huge_counts.gguf");
+
+    int[] hugeString = [];
+    appendInteger(hugeString, 1179993927, 4);
+    appendInteger(hugeString, 3, 4);
+    appendInteger(hugeString, 0, 8);
+    appendInteger(hugeString, 1, 8);
+    appendInteger(hugeString, 4611686018427387903, 8);
+    appendInteger(hugeString, 65, 4);
+    writeFixture("tests/output/huge_string.gguf", hugeString);
+    expectRefused("huge string length", "tests/output/huge_string.gguf");
+
+    int[] hugeArray = [];
+    appendInteger(hugeArray, 1179993927, 4);
+    appendInteger(hugeArray, 3, 4);
+    appendInteger(hugeArray, 0, 8);
+    appendInteger(hugeArray, 1, 8);
+    appendText(hugeArray, "list");
+    appendInteger(hugeArray, 9, 4);
+    appendInteger(hugeArray, 5, 4);
+    appendInteger(hugeArray, 1000000000, 8);
+    writeFixture("tests/output/huge_array.gguf", hugeArray);
+    expectRefused("huge array", "tests/output/huge_array.gguf");
+
+    int[] outside = [];
+    appendInteger(outside, 1179993927, 4);
+    appendInteger(outside, 3, 4);
+    appendInteger(outside, 1, 8);
+    appendInteger(outside, 0, 8);
+    appendText(outside, "weights");
+    appendInteger(outside, 1, 4);
+    appendInteger(outside, 256, 8);
+    appendInteger(outside, 0, 4);
+    appendInteger(outside, 4096, 8);
+    while (outside.length % 32 != 0) {
+        outside.add(0);
+    }
+    for (int index = 0; index < 64; index++) {
+        outside.add(0);
+    }
+    writeFixture("tests/output/tensor_outside.gguf", outside);
+    expectRefused("tensor outside the file", "tests/output/tensor_outside.gguf");
+
+    int[] cut = [];
+    int[] window = new int[65536];
+    model.fileView().copyInto(0, window, 0, 524288);
+    for (int index = 0; index < 524288; index++) {
+        cut.add((window[index >> 3] >> ((index & 7) << 3)) & 255);
+    }
+    writeFixture("tests/output/cut_real_header.gguf", cut);
+    expectRefused("truncated real header", "tests/output/cut_real_header.gguf");
+}
+
+void main() {
+    string modelPath = "D:/llengine test/Qwen3.6-35B-A3B-UD-IQ1_M.gguf";
+    if (!fs.exists(modelPath)) {
+        printline("SKIP: model file not present: " + modelPath);
+        return;
+    }
+    prepareKernels();
+    GgufFile model = openModelFile(modelPath);
+    expectEqual("version", model.formatVersion(), 3);
+    expectEqual("metadata entries", model.entryCount(), 54);
+    expectEqual("tensors", model.tensorCount(), 733);
+    expectEqual("data offset", model.dataOffset(), 10990048);
+    expectEqual("block count", model.integerValue("qwen35moe.block_count", -1), 40);
+    expectEqual("expert count", model.integerValue("qwen35moe.expert_count", -1), 256);
+    expectNear("rope base", model.realValue("qwen35moe.rope.freq_base", 0.0), 10000000.0, 0.5);
+    if (model.textValue("general.architecture", "") != "qwen35moe") {
+        printline("FAIL architecture text");
+        failures++;
+    }
+    checkRow(model, "output_norm.weight", 0, 297054688, 5381.95, 2.63776, 2.73438, 2.015625);
+    checkRow(model, "token_embd.weight", 12, 297062880, -0.00254357, 0.00910028, 0.000791192, -0.0262351036);
+    checkRow(model, "blk.0.attn_qkv.weight", 13, 588902880, -0.790549, 0.0170495, -0.0184926, -0.00893503428);
+    checkRow(model, "blk.0.ffn_down_shexp.weight", 14, 669643232, -0.277151, 0.0140261, -0.0164223, 0.00647604465);
+    checkRow(model, "blk.0.ffn_gate_exps.weight", 16, 670503392, -0.759888, 0.0139596, 0.00536227, -0.00434088707);
+    checkRow(model, "blk.3.attn_q.weight", 13, 1300266720, -0.0572659, 0.0111446, 0.00834668, 0.000542700291);
+    checkRow(model, "blk.34.ffn_down_exps.weight", 22, 8605630432, -0.242214, 0.0113063, -0.004426, -0.0044260025);
+    try {
+        GgufFile missing = openModelFile("D:/llengine test/missing.gguf");
+        printline("FAIL a missing file opened");
+        failures++;
+    } catch (Exception problem) {
+        printline("missing file refused");
+    }
+    try {
+        TensorEntry absent = model.requireTensor("no.such.tensor");
+        printline("FAIL an absent tensor was found");
+        failures++;
+    } catch (Exception problem) {
+        printline("absent tensor refused");
+    }
+    checkMalformedFiles(model);
+    model.close();
+    if (failures > 0) {
+        printline("gguf checks FAILED: " + failures);
+        exit(1);
+    }
+    printline("gguf checks passed");
+}

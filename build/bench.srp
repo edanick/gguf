@@ -1,0 +1,13 @@
+{
+    name: "bench",
+    version: "0.1.0",
+    entry: "pbench.sr",
+    sources: [
+        "pbench.sr"
+    ],
+    imports: [
+        "quantization.qs",
+        "gguf.qs"
+    ],
+    output: "pbench.exe"
+}

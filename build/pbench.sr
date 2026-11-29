@@ -1,0 +1,35 @@
+import * from gguf;
+import * from rowproducts;
+import * from parallelproducts;
+import * from time;
+
+void main() {
+    prepareKernels();
+    GgufFile model = openModelFile("D:/llengine test/Qwen3.6-35B-A3B-UD-IQ1_M.gguf");
+    TensorEntry tensor = model.requireTensor("blk.0.attn_qkv.weight");
+    float64[] input = new float64[2048];
+    for (int index = 0; index < 2048; index++) {
+        input[index] = 0.001 * index;
+    }
+    int[] counts = [1, 10];
+    for (int c = 0; c < counts.length; c++) {
+        for (int round = 0; round < 2; round++) {
+            float64 started = time.now();
+            beginProduct(1, 0, 0);
+            loadProductInput(input, 0, 0, 2048);
+            addSegment(tensor.absoluteOffset, tensor.format, 2048, 8192, 0, 0);
+            runProduct(model.fileView(), counts[c]);
+            float64 elapsed = time.now() - started;
+            printline("workers " + counts[c] + " round " + round + ": " + elapsed + " ms, out0 " + productOutputAt(0));
+        }
+    }
+    float64[] row = new float64[2048];
+    int[] packed = new int[2048];
+    float64 s2 = time.now();
+    for (int r = 0; r < 8192; r++) {
+        model.fileView().copyInto(tensor.absoluteOffset + r * tensor.rowByteLength(), packed, 0, tensor.rowByteLength());
+        row[0] = dotRow(tensor.format, packed, 0, input, 0, 2048);
+    }
+    printline("local arrays single thread: " + (time.now() - s2) + " ms");
+    model.close();
+}

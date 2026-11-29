@@ -1,0 +1,36 @@
+import * from gguf;
+import * from rowproducts;
+import * from blockformats;
+import * from time;
+
+void bench(GgufFile model, string name, int repeats) {
+    TensorEntry tensor = model.requireTensor(name);
+    int bytes = tensor.rowByteLength();
+    int columns = tensor.rowElements();
+    int[] packed = new int[4096];
+    float64[] vector = new float64[8192];
+    for (int index = 0; index < columns; index++) {
+        vector[index] = 0.001 * index;
+    }
+    model.fileView().copyInto(tensor.absoluteOffset, packed, 0, bytes);
+    float64 started = time.now();
+    float64 total = 0.0;
+    for (int r = 0; r < repeats; r++) {
+        total += dotRow(tensor.format, packed, 0, vector, 0, columns);
+    }
+    float64 elapsed = time.now() - started;
+    float64 nanosPerWeight = elapsed * 1000000.0 / (float64(repeats) * float64(columns));
+    printline(name + " " + formatName(tensor.format) + ": " + nanosPerWeight + " ns/weight (check " + total + ")");
+}
+
+void main() {
+    prepareKernels();
+    GgufFile model = openModelFile("D:/llengine test/Qwen3.6-35B-A3B-UD-IQ1_M.gguf");
+    bench(model, "blk.0.ffn_gate_exps.weight", 2000);
+    bench(model, "blk.0.attn_qkv.weight", 2000);
+    bench(model, "token_embd.weight", 2000);
+    bench(model, "blk.0.ffn_down_shexp.weight", 4000);
+    bench(model, "blk.0.ffn_gate_inp.weight", 2000);
+    bench(model, "blk.34.ffn_down_exps.weight", 4000);
+    model.close();
+}
