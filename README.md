@@ -42,9 +42,7 @@ in the separate `quantization.qs` bundle.
 
 ## Requirements
 
-- The Silver toolchain and a compatible `silverc` compiler. The build commands
-  below use the bootstrap compiler at
-  `E:\silver\silverc-rs\target\release\silverc.exe`.
+- The Silver toolchain, with `silverc` available on your `PATH`.
 - Silver standard-library modules `fileview`, `numberformats`, `blockformats`,
   `exception`, plus `math`, `fs` and `time` for the checks and examples.
 - `quantization.qs` vendored under `deps/`; no package manager or network
@@ -52,15 +50,13 @@ in the separate `quantization.qs` bundle.
 
 ## Build
 
-Manifests are `.srp` files at the project root. The library must be built
-before the check program, because `gguf_checks.srp` imports `gguf.qs`.
+Manifests are `.srp` files at the project root. Run these commands from the
+repository root. The library must be built before the check program, because
+`gguf_checks.srp` imports `gguf.qs`.
 
 ```powershell
-$silverc = "E:\silver\silverc-rs\target\release\silverc.exe"
-$root    = "E:\silver\artificial\gguf"
-
-& $silverc "$root\gguf.srp"          # -> gguf.qs
-& $silverc "$root\gguf_checks.srp"   # -> tests/output/gguf_checks.exe
+silverc gguf.srp          # -> gguf.qs
+silverc gguf_checks.srp   # -> tests/output/gguf_checks.exe
 ```
 
 The demo manifests under `build/` are standalone programs that import both
@@ -141,15 +137,15 @@ not understand; such tensors are still indexed, but `rowByteLength()` is also
 ## Tests
 
 ```powershell
-& $silverc "$root\gguf_checks.srp"
-Set-Location "$root\tests"
-& ".\output\gguf_checks.exe"
+silverc gguf_checks.srp
+cd tests
+.\output\gguf_checks.exe
 ```
 
-`tests/gguf_checks.sr` expects a real quantized model at the hard-coded path
-`D:/llengine test/Qwen3.6-35B-A3B-UD-IQ1_M.gguf`. When that file is absent the
-program prints `SKIP` and exits without running any checks; edit the path in
-the source to test a different model. With the model present, the program
+`tests/gguf_checks.sr` expects a specific quantized Qwen3.6-35B-A3B model at a
+hard-coded path. When that file is absent the program prints `SKIP` and exits
+without running any checks; edit the path in the source to test a different
+model. With the model present, the program
 verifies header fields and metadata against known values, compares decoded row
 sums, RMS and sample elements against an independent decoder for six tensors,
 and asserts that eight malformed fixtures (bad magic, bad version, truncated
